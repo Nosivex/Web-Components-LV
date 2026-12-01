@@ -180,14 +180,18 @@ units, the whole `if` region renders nothing, as it does there.
 Where the units come from: `inventory-json.asp`, an endpoint that lives **in the
 dealer site's project** (not here) and returns the same units as JSON, ordered by
 unit id. The URL defaults to the fedtraining1 site and can be changed with the
-optional `INVENTORY_URL` env var.
+optional `PUBLIC_INVENTORY_URL` env var.
+
+**The units are requested from the visitor's browser, never from this app's
+server.** The dealer site is behind Cloudflare, which answers `403` to requests
+coming from Vercel's datacenter network but serves the same URL to a browser;
+the endpoint sends `Access-Control-Allow-Origin: *`, so the browser may read it.
 
 | Piece | Role |
 |---|---|
-| `src/lib/inventory.ts` | Pure: types, `renderFeaturedMarkup()`, browser loader. |
-| `src/lib/inventory-server.ts` | Server only: fetch + 60 s cache. |
-| `src/pages/api/inventory.ts` | Public proxy the editor calls (`?featured=0\|1&limit=N`), so the preview never depends on the dealer site's CORS allow-list. |
-| `resolveAsp(..., inventory)` | Replaces the blocks when `inventory` is given. |
+| `src/lib/inventory.ts` | Pure: types, `fetchInventory()` (browser, 6 s timeout, 60 s cache), `renderFeaturedMarkup()`, and the marker helpers. |
+| `resolveAsp(..., inventory)` | Given units (editor), replaces the blocks with the carousel. Given `'defer'` (`<CodeComponent />`, rendered on the server) it leaves a `<!--ds-inventory:...-->` marker instead. |
+| `CodeComponent.astro` script | Before filling the iframe, loads the units, swaps the marker for the carousel (`fillInventoryMarkers()`), and shows the note above the example if loading fails. |
 
 Notes:
 
@@ -383,9 +387,7 @@ starting-point migration that drops and recreates everything.
 ```
 src/actions/index.ts              all mutations + the LESS compile (Astro Actions)
 src/lib/asp.ts                    resolves <% %> blocks
-src/lib/inventory.ts              real-inventory types + RenderFeatured markup
-src/lib/inventory-server.ts       SERVER ONLY: loads inventory-json.asp, cached
-src/pages/api/inventory.ts        public proxy to it, used by the editor
+src/lib/inventory.ts              real inventory: browser loader + RenderFeatured markup
 src/lib/preview.ts                builds the iframe document
 src/lib/less-server.ts            SERVER ONLY: compiles LESS vs platform mixins
 src/lib/format.ts                 Prettier wrapper

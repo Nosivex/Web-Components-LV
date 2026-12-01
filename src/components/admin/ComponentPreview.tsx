@@ -7,7 +7,7 @@ import {
 	type PreviewSettings,
 } from '../../lib/preview';
 import { inventoryRequestFor, mergeVariables, resolveAsp } from '../../lib/asp';
-import { fetchInventoryViaApi, type InventoryResponse } from '../../lib/inventory';
+import { fetchInventory, type InventoryResponse } from '../../lib/inventory';
 import type { CompileError } from '../../lib/less-server';
 import { button } from '@/components/starwind/button/variants';
 
@@ -96,7 +96,7 @@ export default function ComponentPreview({
 				// costs the units, never the preview, so it resolves instead of rejecting.
 				const inventoryRequest = inventoryRequestFor(snapshot.aspCode);
 				const inventoryLoad = inventoryRequest
-					? fetchInventoryViaApi(inventoryRequest).then(
+					? fetchInventory(inventoryRequest).then(
 							(units) => ({ units, error: null as string | null }),
 							(error: unknown) => ({
 								units: null,
