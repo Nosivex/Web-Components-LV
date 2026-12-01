@@ -16,9 +16,13 @@
 // rebuilds the markup RenderFeatured would have printed. See resolveAsp() in
 // asp.ts for where this plugs in.
 //
-// This file is deliberately pure -- no Node APIs, no env -- so the editor island
-// (browser) and the server pages can both import it. The server-side fetch and
-// cache live in inventory-server.ts.
+// The units are requested FROM THE BROWSER, never from this app's server. The
+// dealer site sits behind Cloudflare, which answers 403 to requests that come
+// from Vercel's datacenter network but serves the very same URL to a visitor's
+// browser; inventory-json.asp sends CORS headers so the browser may read it.
+//
+// This file is deliberately pure -- no Node APIs -- so the editor island, the
+// page scripts and the server-side resolveAsp() can all import it.
 
 /** One unit, as inventory-json.asp returns it. */
 export interface InventoryUnit {
@@ -59,26 +63,103 @@ export interface InventoryRequest {
 	limit?: number;
 }
 
-/** Where the preview reads inventory from when INVENTORY_URL is not set. */
+/** Where the preview reads inventory from when PUBLIC_INVENTORY_URL is not set. */
 export const DEFAULT_INVENTORY_URL =
 	'https://fedtraining1.clients.dealerspike.net/inventory-json.asp';
 
+const FETCH_TIMEOUT_MS = 6_000;
+const CACHE_TTL_MS = 60_000;
+
+/** Dealer endpoint. PUBLIC_ so Astro ships it to the browser, where it is used. */
+function inventoryUrl(): string {
+	return (import.meta.env.PUBLIC_INVENTORY_URL as string | undefined)?.trim() || DEFAULT_INVENTORY_URL;
+}
+
+// A page can hold several components and an editor recompiles repeatedly; the
+// same units are not worth asking for twice within a minute. Keyed by request
+// shape, and it stores the promise so concurrent callers share one request.
+const loads = new Map<string, { promise: Promise<InventoryResponse>; at: number }>();
+
 /**
- * Browser-side loader. It goes through our own /api/inventory rather than the
- * dealer site directly, so it never depends on that site's CORS allow-list.
+ * Loads the dealer's inventory. BROWSER ONLY -- see the note at the top.
+ * Rejects with a readable message, so callers can show why the units are missing.
  */
-export async function fetchInventoryViaApi(request: InventoryRequest): Promise<InventoryResponse> {
-	const params = new URLSearchParams({ featured: request.featured ? '1' : '0' });
-	if (request.limit) params.set('limit', String(request.limit));
+export function fetchInventory(request: InventoryRequest): Promise<InventoryResponse> {
+	const key = `${request.featured ? 1 : 0}:${request.limit ?? 0}`;
+	const cached = loads.get(key);
 
-	const response = await fetch(`/api/inventory?${params}`);
-	const body = (await response.json().catch(() => null)) as InventoryResponse | null;
-
-	if (!response.ok || !body?.ok) {
-		throw new Error(body?.error ?? `El servicio de inventario respondió ${response.status}`);
+	if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+		return cached.promise;
 	}
 
-	return body;
+	const url = new URL(inventoryUrl());
+	if (!request.featured) url.searchParams.set('featured', '0');
+	if (request.limit) url.searchParams.set('limit', String(request.limit));
+
+	const promise = (async () => {
+		let response: Response;
+
+		try {
+			response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+		} catch {
+			// fetch gives no detail for a CORS or network failure, so say what is likely.
+			throw new Error('could not reach the dealer site (network, CORS or timeout)');
+		}
+
+		if (!response.ok) {
+			throw new Error(`the dealer site answered ${response.status}`);
+		}
+
+		const body = (await response.json().catch(() => null)) as InventoryResponse | null;
+
+		if (!body || body.ok !== true || !Array.isArray(body.units)) {
+			throw new Error(body?.error ?? 'invalid inventory response');
+		}
+
+		return body;
+	})();
+
+	loads.set(key, { promise, at: Date.now() });
+	// A failed load must not be served from cache for the next minute.
+	promise.catch(() => loads.delete(key));
+
+	return promise;
+}
+
+// ---------------------------------------------------------------------------
+// Deferred rendering
+// ---------------------------------------------------------------------------
+//
+// The server renders a component's page before any browser exists to ask the
+// dealer for units, so it leaves a marker where the carousel goes. The page
+// script finds it, loads the units in the browser, and swaps the carousel in.
+
+const MARKER_PATTERN = /<!--ds-inventory:([01]):([^>]*?)-->/g;
+
+/** What resolveAsp() leaves in the markup for RenderFeatured when deferring. */
+export function inventoryMarker(elementId: string, featured: boolean): string {
+	return `<!--ds-inventory:${featured ? 1 : 0}:${elementId}-->`;
+}
+
+/** The distinct inventory requests a deferred document is waiting on. */
+export function inventoryRequestsIn(html: string): InventoryRequest[] {
+	const flags = new Set<boolean>();
+	for (const match of html.matchAll(MARKER_PATTERN)) flags.add(match[1] === '1');
+	return [...flags].map((featured) => ({ featured }));
+}
+
+/**
+ * Replaces every marker with the carousel for its units. `unitsFor` returns null
+ * when that request failed; its markers are removed rather than left in the page.
+ */
+export function fillInventoryMarkers(
+	html: string,
+	unitsFor: (featured: boolean) => InventoryResponse | null,
+): string {
+	return html.replace(MARKER_PATTERN, (_marker, featured: string, elementId: string) => {
+		const inventory = unitsFor(featured === '1');
+		return inventory ? renderFeaturedMarkup(inventory.units, elementId) : '';
+	});
 }
 
 // ---------------------------------------------------------------------------

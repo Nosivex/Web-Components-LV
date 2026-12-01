@@ -12,7 +12,12 @@
 // inventory.ts. Anything else is left as a placeholder, since guessing at it
 // would make the preview lie about what the real platform will render.
 
-import { renderFeaturedMarkup, type InventoryRequest, type InventoryResponse } from './inventory';
+import {
+	inventoryMarker,
+	renderFeaturedMarkup,
+	type InventoryRequest,
+	type InventoryResponse,
+} from './inventory';
 
 /** Matches an ASP block and captures its inner expression. */
 const ASP_BLOCK = /<%\s*=?\s*([\s\S]*?)\s*%>/g;
@@ -71,21 +76,27 @@ export function inventoryRequestFor(aspCode: string): InventoryRequest | null {
  * `inventory` is optional. When given, the PromosNG / RenderFeatured blocks are
  * replaced by the markup the platform would print for those units; without it
  * they fall back to placeholders like any other server-side call.
+ *
+ * Pass 'defer' when the units cannot be known yet (the server renders before a
+ * browser exists to ask the dealer for them): the blocks are consumed the same
+ * way, but RenderFeatured leaves a marker that the page script later swaps for
+ * the carousel -- see fillInventoryMarkers() in inventory.ts.
  */
 export function resolveAsp(
 	aspCode: string,
 	variables: Record<string, string>,
-	inventory: InventoryResponse | null = null,
+	inventory: InventoryResponse | 'defer' | null = null,
 ): AspResolution {
 	const missing = new Set<string>();
 	const placeholders = new Set<string>();
 	let usedInventory = false;
 	let inventoryIfOpen = false;
+	const request = inventoryRequestFor(aspCode);
 
 	// No units: the platform's `if NOT oPromos Is Nothing` is false, so the whole
 	// region -- heading and wrapper included -- renders nothing.
 	const source =
-		inventory && inventory.units.length === 0
+		inventory && inventory !== 'defer' && inventory.units.length === 0
 			? aspCode.replace(INVENTORY_REGION, () => {
 					usedInventory = true;
 					return '';
@@ -108,7 +119,9 @@ export function resolveAsp(
 
 			if (featured) {
 				usedInventory = true;
-				return renderFeaturedMarkup(inventory.units, featured[1]);
+				return inventory === 'defer'
+					? inventoryMarker(featured[1], request?.featured ?? false)
+					: renderFeaturedMarkup(inventory.units, featured[1]);
 			}
 
 			// Closes the `if ... then` the setup block opened, nothing else.

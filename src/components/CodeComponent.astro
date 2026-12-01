@@ -36,9 +36,6 @@ import { loadPreviewSettingsCached, loadGlobalVariables } from '../lib/settings'
 import { buildPreviewDocument, PREVIEW_SANDBOX } from '../lib/preview';
 import { compileComponentLess } from '../lib/less-server';
 import { inventoryRequestFor, mergeVariables, resolveAsp } from '../lib/asp';
-import { getInventory } from '../lib/inventory-server';
-import type { InventoryResponse } from '../lib/inventory';
-
 interface Props {
 	/** The component's `ref` number. Accepts a string so id="1" reads naturally. */
 	id: string | number;
@@ -73,25 +70,17 @@ const compiled = component
 	: null;
 
 // Components that list units (PromosNG / RenderFeatured) render with the
-// dealer's real inventory. Only fetched when the ASP asks for it; a failure
-// costs the units, not the page, and the reason is shown above the example.
-const inventoryRequest = component ? inventoryRequestFor(component.asp_code ?? '') : null;
-let inventory: InventoryResponse | null = null;
-let inventoryError: string | null = null;
-
-if (inventoryRequest) {
-	try {
-		inventory = await getInventory(inventoryRequest);
-	} catch (error) {
-		inventoryError = error instanceof Error ? error.message : String(error);
-	}
-}
+// dealer's real inventory. The server cannot fetch it (the dealer's Cloudflare
+// answers 403 to Vercel's network), so the markup carries a marker and the
+// script at the bottom loads the units in the visitor's browser, then swaps the
+// carousel in before the example's iframe is filled.
+const usesInventory = component ? inventoryRequestFor(component.asp_code ?? '') !== null : false;
 
 const resolved = component
 	? resolveAsp(
 			component.asp_code ?? '',
 			mergeVariables(globalVariables!, component.variables ?? {}),
-			inventory,
+			usesInventory ? 'defer' : null,
 		)
 	: null;
 
@@ -153,10 +142,8 @@ const PRESETS = [
 				</p>
 			)}
 
-			{inventoryError && (
-				<p class="mb-4 bg-error/10 px-4 py-3 text-sm text-error" role="alert">
-					Could not load the real inventory: {inventoryError}
-				</p>
+			{usesInventory && (
+				<p class="mb-4 bg-error/10 px-4 py-3 text-sm text-error" role="alert" hidden data-cc-inventory-note />
 			)}
 
 			<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -400,6 +387,12 @@ const PRESETS = [
 <script>
 	import { createDrawer } from '@starwind-ui/runtime/drawer';
 	import { gsap } from 'gsap';
+	import {
+		fetchInventory,
+		fillInventoryMarkers,
+		inventoryRequestsIn,
+		type InventoryResponse,
+	} from '../lib/inventory';
 
 	const MIN_WIDTH = 320;
 	const COPY_FEEDBACK_MS = 1500;
@@ -745,16 +738,57 @@ const PRESETS = [
 	}
 
 	/**
+	 * Components that list units arrive with a marker where the carousel goes
+	 * (see resolveAsp's 'defer'). The units are requested here, in the visitor's
+	 * browser, because the dealer site refuses the server's. If they cannot be
+	 * loaded the marker is dropped and the note above the example says why, so
+	 * the rest of the component still renders.
+	 */
+	async function withInventory(iframe: HTMLIFrameElement, html: string): Promise<string> {
+		const requests = inventoryRequestsIn(html);
+		if (requests.length === 0) return html;
+
+		const loaded = new Map<boolean, InventoryResponse>();
+		const failures: string[] = [];
+
+		await Promise.all(
+			requests.map(async (request) => {
+				try {
+					loaded.set(request.featured, await fetchInventory(request));
+				} catch (error) {
+					failures.push(error instanceof Error ? error.message : String(error));
+				}
+			}),
+		);
+
+		const note = iframe
+			.closest<HTMLElement>('[data-cc]')
+			?.querySelector<HTMLElement>('[data-cc-inventory-note]');
+
+		if (note && failures.length > 0) {
+			note.textContent = `Could not load the real inventory: ${failures[0]}.`;
+			note.hidden = false;
+		}
+
+		return fillInventoryMarkers(html, (featured) => loaded.get(featured) ?? null);
+	}
+
+	/**
 	 * Moves the inert `<template>`'s markup onto the iframe and arms the same
 	 * "clear the skeleton" plumbing the eager `onload` attribute used to
 	 * provide: a `load` listener, plus a failsafe in case a stalled remote
 	 * asset in the preview holds `load` back indefinitely.
 	 */
-	function activatePreview(iframe: HTMLIFrameElement) {
+	async function activatePreview(iframe: HTMLIFrameElement) {
 		const template = iframe.nextElementSibling;
 		if (!(template instanceof HTMLTemplateElement)) return;
-		iframe.srcdoc = template.innerHTML;
+		const html = template.innerHTML;
 		template.remove();
+
+		// Before the skeleton's failsafe, so a slow dealer site cannot make the
+		// skeleton disappear over a still-empty frame.
+		const ready = await withInventory(iframe, html);
+		iframe.srcdoc = ready;
 
 		const failsafe = setTimeout(() => iframe.setAttribute('data-loaded', ''), SKELETON_MAX_WAIT_MS);
 		iframe.addEventListener(
