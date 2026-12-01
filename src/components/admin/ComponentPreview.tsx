@@ -6,7 +6,8 @@ import {
 	isPreviewErrorMessage,
 	type PreviewSettings,
 } from '../../lib/preview';
-import { mergeVariables, resolveAsp } from '../../lib/asp';
+import { inventoryRequestFor, mergeVariables, resolveAsp } from '../../lib/asp';
+import { fetchInventoryViaApi, type InventoryResponse } from '../../lib/inventory';
 import type { CompileError } from '../../lib/less-server';
 import { button } from '@/components/starwind/button/variants';
 
@@ -60,8 +61,16 @@ export default function ComponentPreview({
 	const [srcDoc, setSrcDoc] = useState('');
 	const [lessError, setLessError] = useState<CompileError | null>(null);
 	const [runtimeError, setRuntimeError] = useState<string | null>(null);
-	const [placeholders, setPlaceholders] = useState<string[]>([]);
-	const [isCompiling, setIsCompiling] = useState(false);
+		const [placeholders, setPlaceholders] = useState<string[]>([]);
+		const [isCompiling, setIsCompiling] = useState(false);
+		// The real units for PromosNG / RenderFeatured blocks, tagged with the
+		// snapshot they were requested for, like `compiled` below.
+		const [inventory, setInventory] = useState<{
+			key: string;
+			units: InventoryResponse | null;
+			error: string | null;
+		} | null>(null);
+		const [inventoryNote, setInventoryNote] = useState<{ ok: boolean; text: string } | null>(null);
 
 	// Depend on the contents of these, not their object identity: this effect
 	// calls setState, so a caller that rebuilt an object on each render would
@@ -82,21 +91,38 @@ export default function ComponentPreview({
 		let cancelled = false;
 		setIsCompiling(true);
 
-		(async () => {
-			// Compiled on the server so the component's LESS can use the real
-			// platform mixins, which live in 112 files on disk.
-			const { data, error: compileError } = await actions.preview.compileLess({
-				lessCode: snapshot.lessCode,
-				mixinsCode: snapshot.mixinsCode,
-			});
+			(async () => {
+				// Started before the compile so both run side by side. A failure only
+				// costs the units, never the preview, so it resolves instead of rejecting.
+				const inventoryRequest = inventoryRequestFor(snapshot.aspCode);
+				const inventoryLoad = inventoryRequest
+					? fetchInventoryViaApi(inventoryRequest).then(
+							(units) => ({ units, error: null as string | null }),
+							(error: unknown) => ({
+								units: null,
+								error: error instanceof Error ? error.message : String(error),
+							}),
+						)
+					: Promise.resolve({ units: null, error: null as string | null });
 
-			// A slower earlier request must not overwrite a newer result.
-			if (cancelled) return;
+				// Compiled on the server so the component's LESS can use the real
+				// platform mixins, which live in 112 files on disk.
+				const { data, error: compileError } = await actions.preview.compileLess({
+					lessCode: snapshot.lessCode,
+					mixinsCode: snapshot.mixinsCode,
+				});
 
-			setIsCompiling(false);
-			setLessError(compileError ? { message: compileError.message, line: null } : data.error);
-			setCompiled({ key: snapshotKey, css: data?.css ?? '' });
-		})();
+				// A slower earlier request must not overwrite a newer result.
+				if (cancelled) return;
+
+				setIsCompiling(false);
+				setLessError(compileError ? { message: compileError.message, line: null } : data.error);
+				setCompiled({ key: snapshotKey, css: data?.css ?? '' });
+
+				const loaded = await inventoryLoad;
+				if (cancelled) return;
+				setInventory({ key: snapshotKey, ...loaded });
+			})();
 
 		return () => {
 			cancelled = true;
@@ -106,12 +132,31 @@ export default function ComponentPreview({
 
 	// Rendering the ASP is local and instant, so unlike the LESS it does not
 	// wait for Compile: a variable typed in the panel shows up straight away.
-	useEffect(() => {
-		if (snapshot === null || compiled === null || compiled.key !== snapshotKey) return;
+		useEffect(() => {
+			if (snapshot === null || compiled === null || compiled.key !== snapshotKey) return;
+			if (inventory === null || inventory.key !== snapshotKey) return;
 
-		const resolved = resolveAsp(snapshot.aspCode, mergeVariables(globalVariables, variables));
-		setPlaceholders(resolved.placeholders);
-		onMissingVariables(resolved.missing);
+			const resolved = resolveAsp(
+				snapshot.aspCode,
+				mergeVariables(globalVariables, variables),
+				inventory.units,
+			);
+			setPlaceholders(resolved.placeholders);
+			onMissingVariables(resolved.missing);
+
+			setInventoryNote(
+				inventory.error
+					? {
+							ok: false,
+							text: `Could not load the real inventory (${inventory.error}). Unit blocks are shown as placeholders.`,
+						}
+					: inventory.units && resolved.usedInventory
+						? {
+								ok: true,
+								text: `Real inventory: ${inventory.units.count} unit${inventory.units.count === 1 ? '' : 's'}${inventory.units.dealer.name ? ` from ${inventory.units.dealer.name}` : ''}.`,
+							}
+						: null,
+			);
 
 		// A previous run's error must not stick around and be blamed on
 		// the code the author just fixed.
@@ -123,8 +168,8 @@ export default function ComponentPreview({
 				settings,
 			),
 		);
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- the *Key values stand in for the objects
-	}, [compiled, variablesKey, settingsKey]);
+			// eslint-disable-next-line react-hooks/exhaustive-deps -- the *Key values stand in for the objects
+		}, [compiled, inventory, variablesKey, settingsKey]);
 
 	// The sandboxed document reports its own uncaught errors by postMessage,
 	// because its console is invisible from here and a component that throws
@@ -175,6 +220,15 @@ export default function ComponentPreview({
 			{runtimeError && (
 				<p className="preview-error" role="alert">
 					<strong>JS:</strong> {runtimeError}
+				</p>
+			)}
+
+			{inventoryNote && (
+				<p
+					className={inventoryNote.ok ? 'preview-note' : 'preview-error'}
+					role={inventoryNote.ok ? undefined : 'alert'}
+				>
+					{inventoryNote.text}
 				</p>
 			)}
 

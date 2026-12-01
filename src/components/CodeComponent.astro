@@ -35,7 +35,9 @@ import { supabase } from '../lib/supabase';
 import { loadPreviewSettingsCached, loadGlobalVariables } from '../lib/settings';
 import { buildPreviewDocument, PREVIEW_SANDBOX } from '../lib/preview';
 import { compileComponentLess } from '../lib/less-server';
-import { mergeVariables, resolveAsp } from '../lib/asp';
+import { inventoryRequestFor, mergeVariables, resolveAsp } from '../lib/asp';
+import { getInventory } from '../lib/inventory-server';
+import type { InventoryResponse } from '../lib/inventory';
 
 interface Props {
 	/** The component's `ref` number. Accepts a string so id="1" reads naturally. */
@@ -70,10 +72,26 @@ const compiled = component
 		)
 	: null;
 
+// Components that list units (PromosNG / RenderFeatured) render with the
+// dealer's real inventory. Only fetched when the ASP asks for it; a failure
+// costs the units, not the page, and the reason is shown above the example.
+const inventoryRequest = component ? inventoryRequestFor(component.asp_code ?? '') : null;
+let inventory: InventoryResponse | null = null;
+let inventoryError: string | null = null;
+
+if (inventoryRequest) {
+	try {
+		inventory = await getInventory(inventoryRequest);
+	} catch (error) {
+		inventoryError = error instanceof Error ? error.message : String(error);
+	}
+}
+
 const resolved = component
 	? resolveAsp(
 			component.asp_code ?? '',
 			mergeVariables(globalVariables!, component.variables ?? {}),
+			inventory,
 		)
 	: null;
 
@@ -132,6 +150,12 @@ const PRESETS = [
 			{compiled?.error && (
 				<p class="mb-4 bg-error/10 px-4 py-3 text-sm text-error" role="alert">
 					This component's LESS does not compile: {compiled.error.message}
+				</p>
+			)}
+
+			{inventoryError && (
+				<p class="mb-4 bg-error/10 px-4 py-3 text-sm text-error" role="alert">
+					Could not load the real inventory: {inventoryError}
 				</p>
 			)}
 
