@@ -213,12 +213,40 @@ A component's LESS is compiled **on the server**, against the platform's real
 mixin files mirrored in `src/v6v7/_platform-less-ref/` (112 files, 1.1 MB).
 
 Sources are concatenated in this order, each layer able to use the ones before
-it: platform definitions → site variables (Configuration) → the component's
-**Mixins** tab → the component's **LESS** tab.
+it: platform definitions → site variables (Configuration) → the **v7 template's
+mixins** → the component's **Mixins** tab → the component's **LESS** tab.
 
 So `.container`, `.transition()`, `.display-flex()`, `.fluid-property()`,
 `@screen-lg-min` and the rest all just work, with nothing to declare. They are
 read from the platform source, so they cannot drift from what production does.
+
+### The template's mixins
+
+A site's `main.less` is written against the v7 template's mixins
+(`.carousel-nav-styler()`, `.finv-nav-layout()`, `.button-styler()`,
+`.soc-icon-styler()`, ...), and a component's LESS uses most of them with other
+parameters. Every v7 site ships them, so a component can call them without
+pasting them into its **Mixins** tab. They come from the template files in
+`src/v6v7/less/themes/blackdiamondhd/`, the same ones the sitewide compile uses.
+
+They are **not** imported whole. LESS applies *every* definition that matches a
+call, so a template mixin whose name already exists makes the call produce both
+versions; imported whole, each template file changed the CSS of 11 to 65 of the
+65 saved components. `src/lib/template-mixins.ts` builds, for each compile, the
+set that cannot collide: a template definition is left out when its name is
+already taken by the platform (e.g. `.display-flex()`, `.calc-text-color()`) or by
+the component's own code. So a component that carries its own copy of a mixin
+keeps using exactly that copy, and one that does not gets the template's.
+
+- Only `.name(...) { }` mixins and plain `.name { }` rulesets (callable as
+  `.name;`, like `.finv-defaults`) are offered; other template rules are not.
+- The template's `variables.less` is imported *before* the platform, so the
+  platform and Configuration override it. It only fills in the variables they do
+  not define (the `@internal-*` ones the mixins read).
+- An error raised inside a template mixin is reported as such, with the usual
+  causes: wrong parameters, or a site variable missing in Configuration.
+- Checked by compiling all saved components before and after: identical CSS,
+  except the one that was missing a mixin.
 
 Three details that are not obvious and will bite anyone changing this code:
 
