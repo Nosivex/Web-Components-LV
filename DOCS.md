@@ -153,6 +153,56 @@ substitutes them, so what you copy out is still valid ASP.
   without changing what everything else sees. These are a preview aid; they are
   not part of the published code.
 
+## Real inventory (PromosNG / RenderFeatured)
+
+Components that list units are written against the platform's server objects:
+
+```asp
+<% DIM objPromos : Set objPromos = PromosNG( )
+   Call objPromos.DealerID(TXT_DEALERSHIP_ID).isfeatured(1).LoadPromos().RenderMarkup()
+   DIM oPromos : Set oPromos = objPromos.Promos
+   if NOT oPromos Is Nothing then %>
+   ...
+   <%Response.Write(RenderFeatured(oPromos, "invFeaturedElement"))%>
+<%End if%>
+```
+
+When the ASP contains `PromosNG(`, the preview renders it with the **real units**
+of a dealer site instead of `[DIM objPromos ...]` placeholders. The three blocks
+are consumed (setup, `RenderFeatured`, and its closing `End if`) and the
+`RenderFeatured` call is replaced by the carousel markup the platform prints:
+`#invFeaturedElement.carousel-promo` with one `li.featuredVehicle` per slide and
+the previous / next controls. Class names, attribute order and slide structure
+match the platform's output (checked unit by unit against the live HTML), so a
+component's LESS and JS see the same DOM they would on the dealer site. With no
+units, the whole `if` region renders nothing, as it does there.
+
+Where the units come from: `inventory-json.asp`, an endpoint that lives **in the
+dealer site's project** (not here) and returns the same units as JSON, ordered by
+unit id. The URL defaults to the fedtraining1 site and can be changed with the
+optional `INVENTORY_URL` env var.
+
+| Piece | Role |
+|---|---|
+| `src/lib/inventory.ts` | Pure: types, `renderFeaturedMarkup()`, browser loader. |
+| `src/lib/inventory-server.ts` | Server only: fetch + 60 s cache. |
+| `src/pages/api/inventory.ts` | Public proxy the editor calls (`?featured=0\|1&limit=N`), so the preview never depends on the dealer site's CORS allow-list. |
+| `resolveAsp(..., inventory)` | Replaces the blocks when `inventory` is given. |
+
+Notes:
+
+- `.isfeatured(1)` in the ASP maps to `featured=1`; without it the endpoint is
+  asked for `featured=0`.
+- Links are absolute (the preview has no base URL for the platform's relative
+  `--xInventoryDetail?id=`). The platform's own `<script>` tags are replaced by a
+  small loader that waits for jQuery, then loads Bootstrap's carousel plugin and
+  `/src/V6/js/DS-Carousel.js` from the dealer site if they are missing.
+- If the dealer site cannot be reached, the preview still renders: the unit
+  blocks fall back to placeholders and the reason is shown above the preview
+  (editor) or above the frame (`<CodeComponent />`).
+- The component's **JS tab** takes plain JavaScript. Pasting `<script>` tags
+  there is a syntax error inside the preview.
+
 ## LESS compilation
 
 A component's LESS is compiled **on the server**, against the platform's real
@@ -333,6 +383,9 @@ starting-point migration that drops and recreates everything.
 ```
 src/actions/index.ts              all mutations + the LESS compile (Astro Actions)
 src/lib/asp.ts                    resolves <% %> blocks
+src/lib/inventory.ts              real-inventory types + RenderFeatured markup
+src/lib/inventory-server.ts       SERVER ONLY: loads inventory-json.asp, cached
+src/pages/api/inventory.ts        public proxy to it, used by the editor
 src/lib/preview.ts                builds the iframe document
 src/lib/less-server.ts            SERVER ONLY: compiles LESS vs platform mixins
 src/lib/format.ts                 Prettier wrapper

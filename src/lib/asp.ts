@@ -7,11 +7,30 @@
 //   <%=TXT_IMG_PATH%>                        a variable  -> its stored value
 //   <% = txtRetriever("landing","C2") %>     a call      -> a named placeholder
 //
-// Anything else is left as a placeholder too, since guessing at it would make
-// the preview lie about what the real platform will render.
+// The one exception is the featured-inventory pattern (PromosNG / RenderFeatured),
+// which is rendered with real units when the caller supplies them -- see
+// inventory.ts. Anything else is left as a placeholder, since guessing at it
+// would make the preview lie about what the real platform will render.
+
+import { renderFeaturedMarkup, type InventoryRequest, type InventoryResponse } from './inventory';
 
 /** Matches an ASP block and captures its inner expression. */
 const ASP_BLOCK = /<%\s*=?\s*([\s\S]*?)\s*%>/g;
+
+/** The statement block that builds the promo list: `... PromosNG( ) ... then`. */
+const INVENTORY_SETUP = /PromosNG\s*\(/i;
+
+/** `RenderFeatured(oPromos, "invFeaturedElement")`, capturing the element id. */
+const RENDER_FEATURED = /RenderFeatured\s*\(\s*[A-Za-z_]\w*\s*,\s*["']([^"']+)["']\s*\)/i;
+
+const END_IF = /^end\s+if$/i;
+
+/**
+ * The whole `if NOT oPromos Is Nothing then ... End if` region. With no units
+ * the platform prints nothing for it, heading included.
+ */
+const INVENTORY_REGION =
+	/<%[^%]*PromosNG\s*\([\s\S]*?\bthen\s*%>[\s\S]*?<%\s*end\s+if\s*%>/i;
 
 /** A bare variable reference, e.g. TXT_IMG_PATH or my_var2. */
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -29,6 +48,18 @@ export interface AspResolution {
 	missing: string[];
 	/** Function calls that were replaced by a placeholder. */
 	placeholders: string[];
+	/** True when the featured-inventory blocks were rendered with real units. */
+	usedInventory: boolean;
+}
+
+/**
+ * Whether this ASP builds a promo list the platform way, and how it filters it.
+ * Null when it does not, so callers can skip fetching inventory entirely.
+ */
+export function inventoryRequestFor(aspCode: string): InventoryRequest | null {
+	if (!INVENTORY_SETUP.test(aspCode)) return null;
+
+	return { featured: /\.isfeatured\s*\(\s*1\s*\)/i.test(aspCode) };
 }
 
 /**
@@ -36,18 +67,56 @@ export interface AspResolution {
  *
  * `variables` should already be the merged map: global values with the
  * component's own overrides applied on top. See mergeVariables().
+ *
+ * `inventory` is optional. When given, the PromosNG / RenderFeatured blocks are
+ * replaced by the markup the platform would print for those units; without it
+ * they fall back to placeholders like any other server-side call.
  */
 export function resolveAsp(
 	aspCode: string,
 	variables: Record<string, string>,
+	inventory: InventoryResponse | null = null,
 ): AspResolution {
 	const missing = new Set<string>();
 	const placeholders = new Set<string>();
+	let usedInventory = false;
+	let inventoryIfOpen = false;
 
-	const code = aspCode.replace(ASP_BLOCK, (_match, rawExpression: string) => {
+	// No units: the platform's `if NOT oPromos Is Nothing` is false, so the whole
+	// region -- heading and wrapper included -- renders nothing.
+	const source =
+		inventory && inventory.units.length === 0
+			? aspCode.replace(INVENTORY_REGION, () => {
+					usedInventory = true;
+					return '';
+				})
+			: aspCode;
+
+	const code = source.replace(ASP_BLOCK, (_match, rawExpression: string) => {
 		const expression = rawExpression.trim();
 
 		if (!expression) return '';
+
+		if (inventory) {
+			if (INVENTORY_SETUP.test(expression)) {
+				usedInventory = true;
+				inventoryIfOpen = /\bthen$/i.test(expression);
+				return '';
+			}
+
+			const featured = RENDER_FEATURED.exec(expression);
+
+			if (featured) {
+				usedInventory = true;
+				return renderFeaturedMarkup(inventory.units, featured[1]);
+			}
+
+			// Closes the `if ... then` the setup block opened, nothing else.
+			if (inventoryIfOpen && END_IF.test(expression)) {
+				inventoryIfOpen = false;
+				return '';
+			}
+		}
 
 		if (SIMPLE_NAME.test(expression)) {
 			const value = variables[expression];
@@ -75,7 +144,7 @@ export function resolveAsp(
 		return `[${expression}]`;
 	});
 
-	return { code, missing: [...missing], placeholders: [...placeholders] };
+	return { code, missing: [...missing], placeholders: [...placeholders], usedInventory };
 }
 
 /**
