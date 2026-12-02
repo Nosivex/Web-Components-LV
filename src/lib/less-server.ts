@@ -10,6 +10,7 @@
 
 import path from 'node:path';
 import less from 'less';
+import { createTemplateMixins } from './template-mixins';
 
 /** Where the mirrored platform LESS lives, relative to the project root. */
 const PLATFORM_ROOT = path.join(process.cwd(), 'src/v6v7/_platform-less-ref');
@@ -70,18 +71,50 @@ const TEMPLATE_IMPORTS = [
 ].map((file) => `${TEMPLATE_DIR}/${file}`);
 
 /**
+ * The template's mixins as a component sees them. Not imported whole: that
+ * changes the CSS of existing components, because LESS applies every definition
+ * of a name. template-mixins.ts builds, per component, the set that cannot
+ * collide (see there).
+ *
+ * variables.less is handled apart: it is imported FIRST in a component's
+ * context, so the platform and the site variables from Configuration, which come
+ * after, override it. It only fills in what neither defines (the `@internal-*`
+ * variables the template's mixins read), without changing a value any component
+ * already compiles with.
+ */
+const TEMPLATE_VARIABLES = `${TEMPLATE_DIR}/variables.less`;
+const templateMixins = createTemplateMixins(
+	PLATFORM_ROOT,
+	TEMPLATE_IMPORTS.filter((file) => file !== TEMPLATE_VARIABLES),
+);
+
+/**
  * Resolves the platform's root-absolute imports.
  *
  * platform-core-v7.1.less writes `@import "/bootstrap-v3.2.0/bootstrap.less"`,
  * where the leading slash means the server's LESS root (/src/less/). Node would
  * read that as a filesystem-absolute path, so it is remapped to the mirror.
  */
+/**
+ * LESS held in memory, imported by name. A component's template mixins are
+ * generated text, and an `@import (reference)` is the only way to make their
+ * rulesets callable without emitting them as CSS.
+ */
+const VIRTUAL_PREFIX = 'zz-template-mixins-';
+const virtualFiles = new Map<string, string>();
+let virtualCounter = 0;
+
 class PlatformRootFileManager extends less.FileManager {
 	supports() {
 		return true;
 	}
 
 	loadFile(filename: string, currentDirectory: string, options: unknown, environment: unknown) {
+		const virtual = virtualFiles.get(filename);
+		if (virtual !== undefined) {
+			return Promise.resolve({ filename, contents: virtual });
+		}
+
 		if (filename.startsWith('/')) {
 			return super.loadFile(
 				filename.slice(1),
@@ -117,7 +150,7 @@ export interface CompileResult {
 }
 
 
-type RegionName = CompileErrorRegion | 'context';
+type RegionName = CompileErrorRegion | 'context' | 'template';
 
 /**
  * Renders a list of regions as one LESS source, and maps a compile error back
@@ -154,6 +187,17 @@ async function renderRegions(regions: { name: RegionName; code: string }[]): Pro
 		// An error inside an imported platform or template file has nothing to
 		// do with the line the author is looking at, so it is reported by file
 		// instead.
+		if (typeof lessError.filename === 'string' && lessError.filename.includes(VIRTUAL_PREFIX)) {
+			return {
+				css: '',
+				error: {
+					message: `${message} (raised inside a v7 template mixin this component calls: check the parameters it was given, and the site variables in Configuration)`,
+					line: null,
+					region: 'platform',
+				},
+			};
+		}
+
 		if (typeof lessError.filename === 'string' && lessError.filename !== 'input') {
 			return {
 				css: '',
@@ -172,6 +216,15 @@ async function renderRegions(regions: { name: RegionName; code: string }[]): Pro
 		}
 
 		const region = [...bounds].reverse().find((bound) => bound.start <= rawLine)!;
+
+		// Only reachable if loading the template mixins itself fails: an error inside
+		// one of them is reported above, by its file.
+		if (region.name === 'template') {
+			return {
+				css: '',
+				error: { message: `${message} (in the v7 template mixins)`, line: null, region: 'platform' },
+			};
+		}
 
 		if (region.name === 'site-variables' || region.name === 'context') {
 			return {
@@ -251,17 +304,26 @@ export async function compileComponentLess(
 	const sitewide = compileSitewideLess(sitewideLess, siteVariables);
 
 	// Order matters: platform definitions, then the site's own variables, then
-	// this component's mixins, then the component. Each layer can use the ones
-	// before it.
-	const component =
-		!lessCode.trim() && !mixinsCode.trim()
-			? Promise.resolve<CompileResult>({ css: '', error: null })
-			: renderRegions([
-					{ name: 'context', code: referenceImports(CONTEXT_IMPORTS) },
-					{ name: 'site-variables', code: siteVariables },
-					{ name: 'mixins', code: mixinsCode },
-					{ name: 'less', code: lessCode },
-				]);
+	// the template's mixins, this component's mixins, then the component. Each
+	// layer can use the ones before it.
+	let component: Promise<CompileResult>;
+
+	if (!lessCode.trim() && !mixinsCode.trim()) {
+		component = Promise.resolve({ css: '', error: null });
+	} else {
+		// The template mixins are generated per component (see template-mixins.ts)
+		// and imported by name, `(reference)`, like everything else in the context.
+		const virtualName = `${VIRTUAL_PREFIX}${virtualCounter++}.less`;
+		virtualFiles.set(virtualName, templateMixins.forComponent(`${mixinsCode}\n${lessCode}`));
+
+		component = renderRegions([
+			{ name: 'context', code: referenceImports([TEMPLATE_VARIABLES, ...CONTEXT_IMPORTS]) },
+			{ name: 'site-variables', code: siteVariables },
+			{ name: 'template', code: referenceImports([virtualName]) },
+			{ name: 'mixins', code: mixinsCode },
+			{ name: 'less', code: lessCode },
+		]).finally(() => virtualFiles.delete(virtualName));
+	}
 
 	const [base, own] = await Promise.all([sitewide, component]);
 
