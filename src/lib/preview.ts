@@ -5,7 +5,7 @@
 // document, so the preview a FED sees while authoring is byte-for-byte what the
 // team sees later.
 
-import { eventsPreviewBridge, usesEvents } from './events';
+import { dealerPreviewBridge } from './dealer-bridge';
 
 export interface PreviewSettings {
 	/**
@@ -104,9 +104,10 @@ export function buildPreviewDocument(input: PreviewInput, settings: PreviewSetti
 		.map((url) => `<script src="${escapeAttribute(normalizeAssetUrl(url))}"></script>`)
 		.join('\n\t\t');
 
-	// Components that call the platform's events plugin get its request pointed
-	// at the dealer site's events-json.asp (see events.ts). Others are untouched.
-	const eventsBridge = usesEvents(input.jsCode) ? eventsPreviewBridge() : '';
+	// Components that call the platform's events / testimonials endpoints get
+	// that request pointed at the dealer site's CORS-enabled twin (see
+	// dealer-bridge.ts). Others are untouched.
+	const dealerBridge = dealerPreviewBridge(input.jsCode);
 
 	// Author JS runs last, after the DS scripts and the markup are parsed, so
 	// `$(...)` and `document.querySelector` both find what the author expects.
@@ -142,7 +143,7 @@ export function buildPreviewDocument(input: PreviewInput, settings: PreviewSetti
 	<body>
 ${input.markup}
 		${scripts}
-		${eventsBridge}
+		${dealerBridge}
 		<script>
 			(function () {
 				try {
