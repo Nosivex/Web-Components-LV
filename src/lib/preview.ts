@@ -5,6 +5,8 @@
 // document, so the preview a FED sees while authoring is byte-for-byte what the
 // team sees later.
 
+import { eventsPreviewBridge, usesEvents } from './events';
+
 export interface PreviewSettings {
 	/**
 	 * External stylesheets the components need, injected as <link> tags —
@@ -102,6 +104,10 @@ export function buildPreviewDocument(input: PreviewInput, settings: PreviewSetti
 		.map((url) => `<script src="${escapeAttribute(normalizeAssetUrl(url))}"></script>`)
 		.join('\n\t\t');
 
+	// Components that call the platform's events plugin get its request pointed
+	// at the dealer site's events-json.asp (see events.ts). Others are untouched.
+	const eventsBridge = usesEvents(input.jsCode) ? eventsPreviewBridge() : '';
+
 	// Author JS runs last, after the DS scripts and the markup are parsed, so
 	// `$(...)` and `document.querySelector` both find what the author expects.
 	// It is wrapped in a function to keep `var` declarations from colliding
@@ -136,6 +142,7 @@ export function buildPreviewDocument(input: PreviewInput, settings: PreviewSetti
 	<body>
 ${input.markup}
 		${scripts}
+		${eventsBridge}
 		<script>
 			(function () {
 				try {
