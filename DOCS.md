@@ -207,10 +207,19 @@ Notes:
 - The component's **JS tab** takes plain JavaScript. Pasting `<script>` tags
   there is a syntax error inside the preview.
 
-## Calendar events (ds-events-Pro)
+## Dealer data bridge (calendar events, testimonials)
 
-On a dealer site the events widget is the platform's jQuery plugin
-(`/js/ds-events-Pro.js`), driven entirely by the component's own **JS tab**:
+Two dealer widgets are the platform's jQuery plugins, driven entirely by the
+component's own **JS tab**:
+
+- **Events**: `/js/ds-events-Pro.js` (`dsEventsPro({...})`), data from
+  `/default.asp?page=xjsEventsJson&...`, served by `events-json.asp`.
+- **Testimonials**: `/js/ds-testimonials-widget.min.js` (`new SurveyWidget({...})`),
+  data from `/src/util/xxFeaturedSurveys.asp?amount=N`, served by
+  `testimonials-json.asp`.
+
+Everything below is explained with the events plugin; testimonials work the same
+way (the route table is in `src/lib/dealer-bridge.ts`).
 
 ```js
 $('#eventsPro--option2 .index-events__list').dsEventsPro({
@@ -225,30 +234,33 @@ thing the preview has to solve is the plugin's data request. It calls
 `/default.asp?page=xjsEventsJson&calendarIDs=...` with a **relative** URL, which
 inside a preview resolves against this site (a `404`), so no events ever arrive.
 
-When a component's JS mentions `dsEventsPro` or `xjsEventsJson`,
-`buildPreviewDocument()` adds a small script (`eventsPreviewBridge()` in
-`src/lib/events.ts`) right before the component's JS. It registers a jQuery
-`ajaxPrefilter` that:
+When a component's JS mentions `dsEventsPro` / `xjsEventsJson` (events) or
+`SurveyWidget` / `xxFeaturedSurveys` (testimonials), `buildPreviewDocument()` adds
+a small script (`dealerPreviewBridge()` in `src/lib/dealer-bridge.ts`) right
+before the component's JS, with only the routes that component uses. It
+registers a jQuery `ajaxPrefilter` that:
 
-1. rewrites that request to `events-json.asp` on the dealer site, with the same
-   query string;
-2. unwraps the endpoint's `{ ok, calendars }` response back into the bare array
-   the plugin expects;
-3. reports a failed request to the editor (the plugin itself is silent).
+1. rewrites that request to the matching `*-json.asp` on the dealer site, with
+   the same query string;
+2. unwraps the endpoint's `{ ok, calendars }` / `{ ok, testimonials }` response
+   back into the bare array the plugin expects;
+3. reports a failed request to the editor (the plugins themselves are silent).
 
-Components whose JS does not use the plugin get a byte-identical preview.
+Components whose JS uses none of them get a byte-identical preview.
 
-`events-json.asp` lives **in the dealer site's project** (not here). It reads the
-site's own `xjsEventsJson` endpoint, which sends no CORS headers, and serves the
-same data with `Access-Control-Allow-Origin: *`. The URL defaults to the
-fedtraining1 site and can be changed with the optional `PUBLIC_EVENTS_URL` env
-var. As with the inventory, **the request is made by the visitor's browser,
-never by this app's server** (Cloudflare refuses Vercel's network).
+`events-json.asp` and `testimonials-json.asp` live **in the dealer site's
+project** (not here). They read the site's own endpoints, which send no CORS
+headers, and serve the same data with `Access-Control-Allow-Origin: *`. The URLs
+default to the fedtraining1 site and can be changed with the optional
+`PUBLIC_EVENTS_URL` / `PUBLIC_TESTIMONIALS_URL` env vars. As with the inventory,
+**the request is made by the visitor's browser, never by this app's server**
+(Cloudflare refuses Vercel's network).
 
 Notes:
 
 - The preview also needs the plugin itself and jQuery in **Configuration >
-  preview JS URLs** (`.../js/ds-events-Pro.js`).
+  preview JS URLs** (`.../js/ds-events-Pro.js`,
+  `.../js/ds-testimonials-widget.min.js`, `.../js/multislider.min.js`).
 - `jqXHR.crossDomain` is forced to `true` in the prefilter. jQuery computes it
   from the original relative URL, before prefilters run, and would otherwise add
   `X-Requested-With`, forcing a CORS preflight the endpoint does not answer
@@ -464,7 +476,7 @@ starting-point migration that drops and recreates everything.
 src/actions/index.ts              all mutations + the LESS compile (Astro Actions)
 src/lib/asp.ts                    resolves <% %> blocks
 src/lib/inventory.ts              real inventory: browser loader + RenderFeatured markup
-src/lib/events.ts                 calendar events: preview bridge for the ds-events-Pro plugin
+src/lib/dealer-bridge.ts          events + testimonials: preview bridge for the dealer plugins
 src/lib/preview.ts                builds the iframe document
 src/lib/less-server.ts            SERVER ONLY: compiles LESS vs platform mixins
 src/lib/format.ts                 Prettier wrapper
