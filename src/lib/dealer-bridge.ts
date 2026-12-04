@@ -45,6 +45,9 @@ export const DEFAULT_EVENTS_URL = `${DEALER_ORIGIN}/events-json.asp`;
 /** Where the preview reads testimonials from when PUBLIC_TESTIMONIALS_URL is not set. */
 export const DEFAULT_TESTIMONIALS_URL = `${DEALER_ORIGIN}/testimonials-json.asp`;
 
+/** Where the preview reads slideshows from when PUBLIC_SLIDESHOW_URL is not set. */
+export const DEFAULT_SLIDESHOW_URL = `${DEALER_ORIGIN}/slideshow-html.asp`;
+
 function routes(): BridgeRoute[] {
 	return [
 		{
@@ -94,8 +97,7 @@ function jsonForScript(value: unknown): string {
 
 /**
  * The <script> that redirects the widgets' requests, or '' when the component's
- * JS uses none of them (its preview stays byte-identical). It goes right after
- * the preview's own scripts (jQuery is loaded there) and before the component's JS.
+ * JS uses none of them.
  *
  * Each endpoint wraps the platform's array as `{ ok, <field>: [...] }`; the
  * widgets expect the bare array, so the response is unwrapped before jQuery
@@ -103,7 +105,7 @@ function jsonForScript(value: unknown): string {
  * `{ ok: false, error }`) the widget stays silent, so the failure is also
  * reported to the editor, like any other error in the preview.
  */
-export function dealerPreviewBridge(jsCode: string): string {
+function ajaxBridge(jsCode: string): string {
 	const active = routes()
 		.filter((route) => route.usedBy.test(jsCode))
 		.map((route) => ({
@@ -168,4 +170,144 @@ export function dealerPreviewBridge(jsCode: string): string {
 	});
 })();
 </script>`;
+}
+
+// ---------------------------------------------------------------------------
+// Slideshows
+//
+// A different kind of widget: there is no JS plugin and no relative url to
+// redirect. The dealer's index prints the slideshow on the SERVER, with
+//
+//   <div class="slideshow-promo"> <GetSlideShowResponsive("Promo-SlideShow")> </div>
+//
+// (an ASP call, see resolveAsp in asp.ts), and the platform answers with a
+// Bootstrap carousel whose slides are `background-image: url(/images/...)`.
+// Nothing here can run that call, so resolveAsp leaves a slot where it was and
+// the preview fills it in the browser from slideshow-html.asp, an endpoint on
+// the dealer site that runs the very same call and returns its HTML with CORS.
+//
+// The component keeps its own markup and LESS, so any number of designs can
+// style the same slideshow; only the slides come from the dealer.
+// ---------------------------------------------------------------------------
+
+const SLOT_ATTRIBUTE = 'data-ds-slideshow';
+
+/** Dealer slideshow endpoint. */
+export function slideshowUrl(): string {
+	return (import.meta.env.PUBLIC_SLIDESHOW_URL as string | undefined)?.trim() || DEFAULT_SLIDESHOW_URL;
+}
+
+/**
+ * What resolveAsp prints in place of `GetSlideShowResponsive("<name>")`. Hidden
+ * and removed once the real HTML arrives, so the component ends up with exactly
+ * the DOM the platform would have printed. `name` is already validated.
+ */
+export function slideshowSlot(name: string): string {
+	return `<div hidden ${SLOT_ATTRIBUTE}="${name}"></div>`;
+}
+
+/** Whether the resolved markup has slideshow slots to fill. */
+export function usesSlideshow(markup: string): boolean {
+	return markup.includes(SLOT_ATTRIBUTE);
+}
+
+/**
+ * The platform's base CSS for `.carousel-slideshow` (platform/slideshow.less).
+ *
+ * The preview compiles a component's LESS against the platform only by
+ * reference, so none of the platform's own rules reach the page. On a dealer
+ * site this block is already there, under the theme's rules: without it the
+ * slides would not cover their box. It goes BEFORE the component's CSS, as it
+ * does on the site, so the component can override any of it.
+ */
+export function slideshowBaseCss(markup: string): string {
+	if (!usesSlideshow(markup)) return '';
+
+	return `.carousel-slideshow{position:relative;z-index:1;width:100%;height:100%}
+.carousel-slideshow .carousel-inner{width:100%;height:100%}
+.carousel-slideshow .carousel-inner .item{width:100%;height:100%;background-size:cover;background-position:center center;background-repeat:no-repeat}
+.carousel-slideshow .carousel-inner .item>a{display:block;width:100%;height:100%}
+.carousel-slideshow .carousel-inner .item .carousel-caption{display:none}
+.carousel-slideshow .carousel-control{z-index:2}
+`;
+}
+
+/**
+ * The <script> that replaces each slot with the dealer's slideshow, or ''
+ * when the markup has none.
+ *
+ * - The slides' images are root-relative (`/images/slideshow/...`), which in a
+ *   preview would resolve against this site, so they are made absolute.
+ * - Bootstrap starts `data-ride="carousel"` once, when the window loads; the
+ *   slideshow usually arrives after that, so it is started here.
+ * - A failure is reported to the editor; otherwise the slot would just stay
+ *   empty and nobody would know why.
+ *
+ * It runs before the component's JS, but the slideshow arrives later (it is a
+ * request), so a component script that looks for `#Promo-SlideShow` right away
+ * will not find it yet.
+ */
+function slideshowBridge(markup: string): string {
+	if (!usesSlideshow(markup)) return '';
+
+	const endpoint = slideshowUrl();
+	const origin = new URL(endpoint).origin;
+
+	return `<script>
+(function () {
+	var ENDPOINT = ${jsonForScript(endpoint)};
+	var ORIGIN = ${jsonForScript(origin)};
+
+	function report(message) {
+		parent.postMessage({ source: 'ds-preview', kind: 'runtime-error', message: message, line: null }, '*');
+	}
+
+	function fill(slot) {
+		var name = slot.getAttribute('${SLOT_ATTRIBUTE}');
+
+		fetch(ENDPOINT + '?name=' + encodeURIComponent(name))
+			.then(function (response) {
+				if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
+				return response.text();
+			})
+			.then(function (html) {
+				if (!html.trim()) throw new Error('it came back empty');
+
+				// url(/images/...) -> url(https://dealer/images/...)
+				html = html.replace(/url\\((['"]?)\\//g, function (match, quote) {
+					return 'url(' + quote + ORIGIN + '/';
+				});
+
+				var template = document.createElement('template');
+				template.innerHTML = html;
+				var added = Array.prototype.slice.call(template.content.children);
+				slot.parentNode.replaceChild(template.content, slot);
+
+				var $ = window.jQuery;
+				if (!$ || !$.fn || !$.fn.carousel) return;
+				added.forEach(function (element) {
+					var carousel = $(element).is('.carousel') ? $(element) : $(element).find('.carousel');
+					carousel.carousel();
+				});
+			})
+			.catch(function (error) {
+				report('Slideshow "' + name + '": could not load (' + error.message + ')');
+			});
+	}
+
+	Array.prototype.forEach.call(document.querySelectorAll('[${SLOT_ATTRIBUTE}]'), fill);
+})();
+</script>`;
+}
+
+/**
+ * Everything the preview adds for dealer data, or '' when the component uses
+ * none of it (its preview stays byte-identical). It goes right after the
+ * preview's own scripts (jQuery and Bootstrap are loaded there) and before the
+ * component's JS.
+ *
+ * `markup` is the ASP after resolveAsp(): that is where the slideshow slots are.
+ */
+export function dealerPreviewBridge(jsCode: string, markup = ''): string {
+	return ajaxBridge(jsCode) + slideshowBridge(markup);
 }
