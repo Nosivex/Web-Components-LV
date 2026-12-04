@@ -9,8 +9,10 @@
 //
 // The one exception is the featured-inventory pattern (PromosNG / RenderFeatured),
 // which is rendered with real units when the caller supplies them -- see
-// inventory.ts. Anything else is left as a placeholder, since guessing at it
-// would make the preview lie about what the real platform will render.
+// inventory.ts -- and GetSlideShowResponsive("Name"), which leaves a slot that
+// the preview fills with the dealer's real slideshow -- see dealer-bridge.ts.
+// Anything else is left as a placeholder, since guessing at it would make the
+// preview lie about what the real platform will render.
 
 import {
 	inventoryMarker,
@@ -18,6 +20,7 @@ import {
 	type InventoryRequest,
 	type InventoryResponse,
 } from './inventory';
+import { slideshowSlot } from './dealer-bridge';
 
 /** Matches an ASP block and captures its inner expression. */
 const ASP_BLOCK = /<%\s*=?\s*([\s\S]*?)\s*%>/g;
@@ -36,6 +39,13 @@ const END_IF = /^end\s+if$/i;
  */
 const INVENTORY_REGION =
 	/<%[^%]*PromosNG\s*\([\s\S]*?\bthen\s*%>[\s\S]*?<%\s*end\s+if\s*%>/i;
+
+/**
+ * `GetSlideShowResponsive("Promo-SlideShow")`, capturing the slideshow's name.
+ * The name is a folder under /images/slideshow, so only its safe characters
+ * are accepted; anything else stays a plain placeholder.
+ */
+const SLIDESHOW_CALL = /^GetSlideShowResponsive\s*\(\s*["']([A-Za-z0-9_-]{1,60})["']\s*\)$/i;
 
 /** A bare variable reference, e.g. TXT_IMG_PATH or my_var2. */
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -130,6 +140,13 @@ export function resolveAsp(
 				return '';
 			}
 		}
+
+		// The platform prints the dealer's slideshow here. It cannot be run, so a
+		// slot stays in its place and the preview fills it in the browser; see
+		// dealer-bridge.ts.
+		const slideshow = SLIDESHOW_CALL.exec(expression);
+
+		if (slideshow) return slideshowSlot(slideshow[1]);
 
 		if (SIMPLE_NAME.test(expression)) {
 			const value = variables[expression];

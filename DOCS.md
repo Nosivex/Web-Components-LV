@@ -207,7 +207,7 @@ Notes:
 - The component's **JS tab** takes plain JavaScript. Pasting `<script>` tags
   there is a syntax error inside the preview.
 
-## Dealer data bridge (calendar events, testimonials)
+## Dealer data bridge (calendar events, testimonials, slideshows)
 
 Two dealer widgets are the platform's jQuery plugins, driven entirely by the
 component's own **JS tab**:
@@ -266,6 +266,44 @@ Notes:
   `X-Requested-With`, forcing a CORS preflight the endpoint does not answer
   (reported by jQuery as a `404`, because a `srcdoc` page counts as local).
 - Event links (`{linkURL}`) stay relative, exactly as the plugin builds them.
+
+### Slideshows (`GetSlideShowResponsive`)
+
+Slideshows are not a plugin: the dealer's index prints them on the **server**,
+
+```asp
+<div class="slideshow-promo"><%=GetSlideShowResponsive("Promo-SlideShow")%></div>
+```
+
+and the platform answers with a Bootstrap carousel (`#Promo-SlideShow.carousel.carousel-slideshow`)
+whose slides are `background-image: url(/images/slideshow/...)`. Use the same
+call in a component's **ASP tab**; the LESS tab styles it (`.slideshow-defaults`,
+`.slideshow-sizer(...)`, `.carousel-nav-styler(...)`, ...), so any number of
+designs can share the dealer's real slides.
+
+- `resolveAsp()` (`src/lib/asp.ts`) does not run the call. It leaves a hidden
+  slot, `<div hidden data-ds-slideshow="Promo-SlideShow">`, where it was. Only a
+  literal name made of letters, digits, `_` and `-` is accepted; anything else
+  stays a `[GetSlideShowResponsive]` placeholder.
+- `buildPreviewDocument()` then adds a script (`slideshowBridge()` in
+  `src/lib/dealer-bridge.ts`) that fetches `slideshow-html.asp?name=<name>` from the
+  dealer site, makes the slides' root-relative image urls absolute, swaps the
+  slot for the HTML (so the DOM is exactly what the platform prints) and
+  starts the carousel (`$('.carousel').carousel()`; Bootstrap only auto-starts
+  at window load, which the response usually misses). A failed request is
+  reported to the editor.
+- The platform's base CSS for `.carousel-slideshow` (`platform/slideshow.less`)
+  is added **before** the component's CSS, because the preview compiles the
+  platform by reference only and none of its rules reach the page. Components
+  without a slideshow slot are unchanged.
+- `slideshow-html.asp` lives **in the dealer site's project**. It runs the same
+  `GetSlideShowResponsive(name)` and returns its HTML with
+  `Access-Control-Allow-Origin: *` (errors: a non-200 status with `{ ok:false, error }`).
+  Its URL defaults to the fedtraining1 site and can be changed with the optional
+  `PUBLIC_SLIDESHOW_URL` env var. As above, the request is made by the visitor's
+  browser.
+- The slideshow arrives **after** the component's own JS has run, so a script in
+  the JS tab that looks for `#Promo-SlideShow` right away will not find it.
 
 ## LESS compilation
 
@@ -476,7 +514,7 @@ starting-point migration that drops and recreates everything.
 src/actions/index.ts              all mutations + the LESS compile (Astro Actions)
 src/lib/asp.ts                    resolves <% %> blocks
 src/lib/inventory.ts              real inventory: browser loader + RenderFeatured markup
-src/lib/dealer-bridge.ts          events + testimonials: preview bridge for the dealer plugins
+src/lib/dealer-bridge.ts          events + testimonials + slideshows: preview bridge for dealer data
 src/lib/preview.ts                builds the iframe document
 src/lib/less-server.ts            SERVER ONLY: compiles LESS vs platform mixins
 src/lib/format.ts                 Prettier wrapper

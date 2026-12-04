@@ -5,7 +5,7 @@
 // document, so the preview a FED sees while authoring is byte-for-byte what the
 // team sees later.
 
-import { dealerPreviewBridge } from './dealer-bridge';
+import { dealerPreviewBridge, slideshowBaseCss } from './dealer-bridge';
 
 export interface PreviewSettings {
 	/**
@@ -107,7 +107,7 @@ export function buildPreviewDocument(input: PreviewInput, settings: PreviewSetti
 	// Components that call the platform's events / testimonials endpoints get
 	// that request pointed at the dealer site's CORS-enabled twin (see
 	// dealer-bridge.ts). Others are untouched.
-	const dealerBridge = dealerPreviewBridge(input.jsCode);
+	const dealerBridge = dealerPreviewBridge(input.jsCode, input.markup);
 
 	// Author JS runs last, after the DS scripts and the markup are parsed, so
 	// `$(...)` and `document.querySelector` both find what the author expects.
@@ -138,7 +138,7 @@ export function buildPreviewDocument(input: PreviewInput, settings: PreviewSetti
 			});
 		</script>
 		${links}
-		<style>${input.css}</style>
+		<style>${slideshowBaseCss(input.markup)}${input.css}</style>
 	</head>
 	<body>
 ${input.markup}
