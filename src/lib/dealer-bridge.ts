@@ -320,6 +320,7 @@ function slideshowBridge(markup: string): string {
 // ---------------------------------------------------------------------------
 
 const SNIPPET_ATTRIBUTE = 'data-ds-snippet';
+const SNIPPET_TOKEN_PREFIX = '%%DS_SNIPPET:';
 
 /** A CMS snippet, named the way snippet-html.asp expects it. */
 export type SnippetCall =
@@ -344,9 +345,20 @@ export function snippetSlot(call: SnippetCall): string {
 	return `<span hidden${attributes}></span>`;
 }
 
-/** Whether the resolved markup has snippet slots to fill. */
+/**
+ * Plain-text token used when a snippet call appears inside an HTML attribute
+ * (e.g. `src='//www.youtube.com/embed/<%=txtRetriever("videos","youtube")%>'`),
+ * where injecting a `<span>` would break the attribute.
+ */
+export function snippetToken(call: SnippetCall): string {
+	return call.source === 'txt'
+		? `${SNIPPET_TOKEN_PREFIX}txt:${call.page}:${call.key}%%`
+		: `${SNIPPET_TOKEN_PREFIX}ckeditor:${call.type}:${call.page}:${call.section}:${call.key}%%`;
+}
+
+/** Whether the resolved markup has snippet slots or attribute tokens to fill. */
 export function usesSnippets(markup: string): boolean {
-	return markup.includes(`${SNIPPET_ATTRIBUTE}-source=`);
+	return markup.includes(`${SNIPPET_ATTRIBUTE}-source=`) || markup.includes(SNIPPET_TOKEN_PREFIX);
 }
 
 /**
@@ -381,6 +393,29 @@ function snippetBridge(markup: string): string {
 			.replace(/(url\\(\\s*["']?)\\/(?!\\/)/gi, '$1' + ORIGIN + '/');
 	}
 
+	var cache = {};
+
+	function fetchSnippet(params, key) {
+		var query = params.toString();
+		if (!cache[query]) {
+			cache[query] = fetch(ENDPOINT + '?' + query)
+				.then(function (response) {
+					if (response.ok) return response.text();
+					// Errors come back as { ok: false, error } with a non-200 status.
+					return response.json()
+						.catch(function () { return null; })
+						.then(function (body) {
+							throw new Error(body && body.error ? body.error : response.status + ' ' + response.statusText);
+						});
+				})
+				.catch(function (error) {
+					report('Snippet "' + key + '": could not load (' + error.message + ')');
+					throw error;
+				});
+		}
+		return cache[query];
+	}
+
 	function fill(slot) {
 		var source = slot.getAttribute('data-ds-snippet-source');
 		var key = slot.getAttribute('data-ds-snippet-key');
@@ -394,28 +429,76 @@ function snippetBridge(markup: string): string {
 			params.set('section', slot.getAttribute('data-ds-snippet-section'));
 		}
 
-		fetch(ENDPOINT + '?' + params.toString())
-			.then(function (response) {
-				if (response.ok) return response.text();
-				// Errors come back as { ok: false, error } with a non-200 status.
-				return response.json()
-					.catch(function () { return null; })
-					.then(function (body) {
-						throw new Error(body && body.error ? body.error : response.status + ' ' + response.statusText);
-					});
-			})
+		fetchSnippet(params, key)
 			.then(function (html) {
 				var template = document.createElement('template');
 				template.innerHTML = absolutize(html);
 				slot.parentNode.replaceChild(template.content, slot);
 			})
-			.catch(function (error) {
+			.catch(function () {
 				slot.remove();
-				report('Snippet "' + key + '": could not load (' + error.message + ')');
 			});
 	}
 
+	function paramsForToken(token) {
+		var parts = token.slice(${SNIPPET_TOKEN_PREFIX.length}, -2).split(':');
+		if (parts[0] === 'txt' && parts.length === 3) {
+			return {
+				key: parts[2],
+				params: new URLSearchParams({ source: 'txt', page: parts[1], key: parts[2] }),
+			};
+		}
+		if (parts[0] === 'ckeditor' && parts.length === 5) {
+			return {
+				key: parts[4],
+				params: new URLSearchParams({
+					source: 'ckeditor',
+					type: parts[1],
+					page: parts[2],
+					section: parts[3],
+					key: parts[4],
+				}),
+			};
+		}
+		return null;
+	}
+
+	function fillAttributes() {
+		var tokenRe = /%%DS_SNIPPET:[A-Za-z0-9_:-]+%%/g;
+		var elements = document.querySelectorAll('*');
+		for (var i = 0; i < elements.length; i++) {
+			var el = elements[i];
+			var attrs = el.attributes;
+			for (var j = 0; j < attrs.length; j++) {
+				var attr = attrs[j];
+				if (attr.value.indexOf('${SNIPPET_TOKEN_PREFIX}') === -1) continue;
+				(function (element, name, original) {
+					var matches = original.match(tokenRe);
+					if (!matches) return;
+					var tasks = matches.map(function (token) {
+						var parsed = paramsForToken(token);
+						if (!parsed) return Promise.resolve({ token: token, value: '' });
+						return fetchSnippet(parsed.params, parsed.key)
+							.then(function (text) { return { token: token, value: text.trim() }; })
+							.catch(function () { return { token: token, value: '' }; });
+					});
+					Promise.all(tasks).then(function (resolved) {
+						var next = original;
+						for (var k = 0; k < resolved.length; k++) {
+							next = next.replace(resolved[k].token, resolved[k].value);
+						}
+						if ((name === 'src' || name === 'href') && next.indexOf('//') === 0) {
+							next = 'https:' + next;
+						}
+						element.setAttribute(name, next);
+					});
+				})(el, attr.name, attr.value);
+			}
+		}
+	}
+
 	Array.prototype.forEach.call(document.querySelectorAll('[data-ds-snippet-source]'), fill);
+	fillAttributes();
 })();
 </script>`;
 }

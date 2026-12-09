@@ -332,6 +332,12 @@ one of two calls:
 - `snippet-html.asp` lives **in the dealer site's project**. It runs the same
   calls and returns the HTML with `Access-Control-Allow-Origin: *`. Its URL defaults to the fedtraining1 site and
   can be changed with the optional `PUBLIC_SNIPPET_URL` env var.
+- A call **inside an HTML attribute** (for example the YouTube ID in
+  `src='//www.youtube.com/embed/<%=txtRetriever("videos","youtube")%>'`) cannot
+  hold a `<span>`, so `resolveAsp()` leaves a plain token instead
+  (`%%DS_SNIPPET:txt:videos:youtube%%`). The bridge fetches it and writes the
+  value into that attribute. This works for any snippet, not only the video one,
+  so a CMS snippet that holds a video ID, a URL or a whole embed can be used.
 - Like the slideshow, the snippet arrives after the component's own JS has run.
 
 ## LESS compilation
