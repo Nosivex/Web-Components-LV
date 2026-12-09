@@ -22,7 +22,7 @@ import {
 	type InventoryRequest,
 	type InventoryResponse,
 } from './inventory';
-import { slideshowSlot, snippetSlot, type SnippetCall } from './dealer-bridge';
+import { slideshowSlot, snippetSlot, snippetToken, type SnippetCall } from './dealer-bridge';
 
 /** Matches an ASP block and captures its inner expression. */
 const ASP_BLOCK = /<%\s*=?\s*([\s\S]*?)\s*%>/g;
@@ -153,6 +153,30 @@ export function snippetCallFor(
 }
 
 /**
+ * True when `offset` sits inside an open HTML tag (e.g. inside `src="..."`),
+ * where injecting a `<span>` slot would break the attribute.
+ */
+function isInsideHtmlTag(source: string, offset: number): boolean {
+	for (let i = offset - 1; i >= 0; i--) {
+		const ch = source[i];
+		if (ch === '>') {
+			// Skip ASP closing delimiters (`%>`) so a preceding ASP block inside
+			// the same tag does not look like the end of an HTML tag.
+			if (i > 0 && source[i - 1] === '%') {
+				i--;
+				continue;
+			}
+			return false;
+		}
+		if (ch === '<') {
+			if (source[i + 1] === '%') continue;
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Substitutes ASP blocks using the given variables.
  *
  * `variables` should already be the merged map: global values with the
@@ -188,7 +212,7 @@ export function resolveAsp(
 				})
 			: aspCode;
 
-	const code = source.replace(ASP_BLOCK, (_match, rawExpression: string) => {
+	const code = source.replace(ASP_BLOCK, (_match, rawExpression: string, offset: number) => {
 		const expression = rawExpression.trim();
 
 		if (!expression) return '';
@@ -228,7 +252,7 @@ export function resolveAsp(
 		// the placeholder below, like any other unknown call.
 		const snippet = snippetCallFor(expression, variables);
 
-		if (snippet) return snippetSlot(snippet);
+		if (snippet) return isInsideHtmlTag(source, offset) ? snippetToken(snippet) : snippetSlot(snippet);
 
 		if (SIMPLE_NAME.test(expression)) {
 			const value = variables[expression];
