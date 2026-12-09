@@ -9,8 +9,10 @@
 //
 // The one exception is the featured-inventory pattern (PromosNG / RenderFeatured),
 // which is rendered with real units when the caller supplies them -- see
-// inventory.ts -- and GetSlideShowResponsive("Name"), which leaves a slot that
-// the preview fills with the dealer's real slideshow -- see dealer-bridge.ts.
+// inventory.ts -- GetSlideShowResponsive("Name"), which leaves a slot that
+// the preview fills with the dealer's real slideshow, and the CMS text blocks
+// (txtRetriever and oCKEditor.RenderEditable), which leave a slot the preview
+// fills with the dealer's real snippet -- see dealer-bridge.ts.
 // Anything else is left as a placeholder, since guessing at it would make the
 // preview lie about what the real platform will render.
 
@@ -20,7 +22,7 @@ import {
 	type InventoryRequest,
 	type InventoryResponse,
 } from './inventory';
-import { slideshowSlot } from './dealer-bridge';
+import { slideshowSlot, snippetSlot, type SnippetCall } from './dealer-bridge';
 
 /** Matches an ASP block and captures its inner expression. */
 const ASP_BLOCK = /<%\s*=?\s*([\s\S]*?)\s*%>/g;
@@ -50,6 +52,24 @@ const SLIDESHOW_CALL = /^GetSlideShowResponsive\s*\(\s*["']([A-Za-z0-9_-]{1,60})
 /** A bare variable reference, e.g. TXT_IMG_PATH or my_var2. */
 const SIMPLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** `txtRetriever("page","key")`, capturing the argument list. */
+const TXT_RETRIEVER_CALL = /^txtRetriever\s*\(([\s\S]*)\)$/i;
+
+/** `oCKEditor.RenderEditable(editable, "type", page, "section", "key", "")`, capturing the arguments. */
+const RENDER_EDITABLE_CALL = /^oCKEditor\.RenderEditable\s*\(([\s\S]*)\)$/i;
+
+/** A quoted literal such as "landing" or 'home'. */
+const QUOTED_LITERAL = /^(["'])([^"']*)\1$/;
+
+/** The characters a CMS page, section, key or type may use (same rule as snippet-html.asp). */
+const SNIPPET_IDENT = /^[A-Za-z0-9_-]{1,80}$/;
+
+/**
+ * The page the dealer's homepage is built for. Its ASP passes `strPage`, a page
+ * variable the preview does not set, so that one name falls back to it.
+ */
+const HOMEPAGE = 'index';
+
 /** A function call, e.g. txtRetriever("landing","Content2"). */
 const FUNCTION_CALL = /^([A-Za-z_][A-Za-z0-9_]*)\s*\(/;
 
@@ -75,6 +95,61 @@ export function inventoryRequestFor(aspCode: string): InventoryRequest | null {
 	if (!INVENTORY_SETUP.test(aspCode)) return null;
 
 	return { featured: /\.isfeatured\s*\(\s*1\s*\)/i.test(aspCode) };
+}
+
+/** One argument of a call, as a string when it is a literal or a defined variable. */
+function snippetArgument(raw: string, variables: Record<string, string>): string | undefined {
+	const literal = QUOTED_LITERAL.exec(raw);
+	if (literal) return literal[2];
+	if (SIMPLE_NAME.test(raw)) return variables[raw];
+	return undefined;
+}
+
+function isSnippetIdent(value: string | undefined): value is string {
+	return value !== undefined && SNIPPET_IDENT.test(value);
+}
+
+/**
+ * The CMS snippet an ASP call prints, or null when the call is neither of the
+ * two text-block shapes or its arguments cannot be read.
+ */
+export function snippetCallFor(
+	expression: string,
+	variables: Record<string, string>,
+): SnippetCall | null {
+	const txt = TXT_RETRIEVER_CALL.exec(expression);
+
+	if (txt) {
+		const args = txt[1].split(',').map((arg) => arg.trim());
+		if (args.length !== 2) return null;
+
+		const page = snippetArgument(args[0], variables);
+		const key = snippetArgument(args[1], variables);
+		if (!isSnippetIdent(page) || !isSnippetIdent(key)) return null;
+
+		return { source: 'txt', page, key };
+	}
+
+	const editable = RENDER_EDITABLE_CALL.exec(expression);
+
+	if (editable) {
+		// Arguments: editable flag, type, page, section, key, default text. The
+		// flag only matters on the dealer site (edit mode), so it is ignored here.
+		const args = editable[1].split(',').map((arg) => arg.trim());
+		if (args.length < 5) return null;
+
+		const type = snippetArgument(args[1], variables);
+		const page = snippetArgument(args[2], variables) ?? (args[2] === 'strPage' ? HOMEPAGE : undefined);
+		const section = snippetArgument(args[3], variables);
+		const key = snippetArgument(args[4], variables);
+		if (!isSnippetIdent(type) || !isSnippetIdent(page) || !isSnippetIdent(section) || !isSnippetIdent(key)) {
+			return null;
+		}
+
+		return { source: 'ckeditor', type, page, section, key };
+	}
+
+	return null;
 }
 
 /**
@@ -147,6 +222,13 @@ export function resolveAsp(
 		const slideshow = SLIDESHOW_CALL.exec(expression);
 
 		if (slideshow) return slideshowSlot(slideshow[1]);
+
+		// A CMS text block. Filled in the browser from snippet-html.asp, see
+		// dealer-bridge.ts. Calls with arguments this cannot read fall through to
+		// the placeholder below, like any other unknown call.
+		const snippet = snippetCallFor(expression, variables);
+
+		if (snippet) return snippetSlot(snippet);
 
 		if (SIMPLE_NAME.test(expression)) {
 			const value = variables[expression];

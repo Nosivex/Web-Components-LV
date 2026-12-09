@@ -48,6 +48,9 @@ export const DEFAULT_TESTIMONIALS_URL = `${DEALER_ORIGIN}/testimonials-json.asp`
 /** Where the preview reads slideshows from when PUBLIC_SLIDESHOW_URL is not set. */
 export const DEFAULT_SLIDESHOW_URL = `${DEALER_ORIGIN}/slideshow-html.asp`;
 
+/** Where the preview reads CMS snippets from when PUBLIC_SNIPPET_URL is not set. */
+export const DEFAULT_SNIPPET_URL = `${DEALER_ORIGIN}/snippet-html.asp`;
+
 function routes(): BridgeRoute[] {
 	return [
 		{
@@ -300,14 +303,132 @@ function slideshowBridge(markup: string): string {
 </script>`;
 }
 
+// ---------------------------------------------------------------------------
+// CMS snippets (text blocks)
+//
+// The dealer's pages print text blocks saved in the CMS with one of two calls:
+//
+//   <% = txtRetriever("landing","Content1") %>                          source "txt"
+//   <%=oCKEditor.RenderEditable(true, "text", strPage, "home", "PreOwnedText", "")%>
+//                                                                        source "ckeditor"
+//
+// Like the slideshow, neither can run here. resolveAsp leaves a hidden slot that
+// carries the call's arguments, and the preview fills it in the browser from
+// snippet-html.asp on the dealer site. That endpoint runs the same call, with
+// CORS, and returns the snippet's HTML as the CMS stores it. Because the slot
+// carries the arguments, any snippet created in the CMS works with no change here.
+// ---------------------------------------------------------------------------
+
+const SNIPPET_ATTRIBUTE = 'data-ds-snippet';
+
+/** A CMS snippet, named the way snippet-html.asp expects it. */
+export type SnippetCall =
+	| { source: 'txt'; page: string; key: string }
+	| { source: 'ckeditor'; type: string; page: string; section: string; key: string };
+
+/** Dealer snippet endpoint. */
+export function snippetUrl(): string {
+	return (import.meta.env.PUBLIC_SNIPPET_URL as string | undefined)?.trim() || DEFAULT_SNIPPET_URL;
+}
+
+/**
+ * What resolveAsp prints in place of a snippet call. Hidden, and replaced by the
+ * snippet's HTML once it arrives. Every value is already validated, so none of
+ * them can break the attribute quoting.
+ */
+export function snippetSlot(call: SnippetCall): string {
+	const attributes = Object.entries(call)
+		.map(([name, value]) => ` ${SNIPPET_ATTRIBUTE}-${name}="${value}"`)
+		.join('');
+
+	return `<span hidden${attributes}></span>`;
+}
+
+/** Whether the resolved markup has snippet slots to fill. */
+export function usesSnippets(markup: string): boolean {
+	return markup.includes(`${SNIPPET_ATTRIBUTE}-source=`);
+}
+
+/**
+ * The <script> that fills each snippet slot with the dealer's snippet HTML, or
+ * '' when the markup has none.
+ *
+ * - The snippet's links and images are root-relative (`/images/...`,
+ *   `/--inventory`). The endpoint leaves them as they are (see its header), so
+ *   they are made absolute here, the same as the browser would on the dealer site.
+ * - An empty snippet is not an error: the endpoint answers 200 with no body, and
+ *   the slot simply disappears, as it does on the platform.
+ * - A failure is reported to the editor and the slot is removed.
+ */
+function snippetBridge(markup: string): string {
+	if (!usesSnippets(markup)) return '';
+
+	const endpoint = snippetUrl();
+	const origin = new URL(endpoint).origin;
+
+	return `<script>
+(function () {
+	var ENDPOINT = ${jsonForScript(endpoint)};
+	var ORIGIN = ${jsonForScript(origin)};
+
+	function report(message) {
+		parent.postMessage({ source: 'ds-preview', kind: 'runtime-error', message: message, line: null }, '*');
+	}
+
+	function absolutize(html) {
+		return html
+			.replace(/(\\s(?:src|href|poster)\\s*=\\s*["']?)\\/(?!\\/)/gi, '$1' + ORIGIN + '/')
+			.replace(/(url\\(\\s*["']?)\\/(?!\\/)/gi, '$1' + ORIGIN + '/');
+	}
+
+	function fill(slot) {
+		var source = slot.getAttribute('data-ds-snippet-source');
+		var key = slot.getAttribute('data-ds-snippet-key');
+		var params = new URLSearchParams({
+			source: source,
+			page: slot.getAttribute('data-ds-snippet-page'),
+			key: key,
+		});
+		if (source === 'ckeditor') {
+			params.set('type', slot.getAttribute('data-ds-snippet-type'));
+			params.set('section', slot.getAttribute('data-ds-snippet-section'));
+		}
+
+		fetch(ENDPOINT + '?' + params.toString())
+			.then(function (response) {
+				if (response.ok) return response.text();
+				// Errors come back as { ok: false, error } with a non-200 status.
+				return response.json()
+					.catch(function () { return null; })
+					.then(function (body) {
+						throw new Error(body && body.error ? body.error : response.status + ' ' + response.statusText);
+					});
+			})
+			.then(function (html) {
+				var template = document.createElement('template');
+				template.innerHTML = absolutize(html);
+				slot.parentNode.replaceChild(template.content, slot);
+			})
+			.catch(function (error) {
+				slot.remove();
+				report('Snippet "' + key + '": could not load (' + error.message + ')');
+			});
+	}
+
+	Array.prototype.forEach.call(document.querySelectorAll('[data-ds-snippet-source]'), fill);
+})();
+</script>`;
+}
+
 /**
  * Everything the preview adds for dealer data, or '' when the component uses
  * none of it (its preview stays byte-identical). It goes right after the
  * preview's own scripts (jQuery and Bootstrap are loaded there) and before the
  * component's JS.
  *
- * `markup` is the ASP after resolveAsp(): that is where the slideshow slots are.
+ * `markup` is the ASP after resolveAsp(): that is where the slideshow and
+ * snippet slots are.
  */
 export function dealerPreviewBridge(jsCode: string, markup = ''): string {
-	return ajaxBridge(jsCode) + slideshowBridge(markup);
+	return ajaxBridge(jsCode) + slideshowBridge(markup) + snippetBridge(markup);
 }
