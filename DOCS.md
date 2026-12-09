@@ -305,6 +305,35 @@ designs can share the dealer's real slides.
 - The slideshow arrives **after** the component's own JS has run, so a script in
   the JS tab that looks for `#Promo-SlideShow` right away will not find it.
 
+### CMS snippets (`txtRetriever`, `oCKEditor.RenderEditable`)
+
+The dealer's text blocks saved in the CMS are printed on the **server** with
+one of two calls:
+
+```asp
+<% = txtRetriever("landing","Content1") %>
+<%=oCKEditor.RenderEditable(true, "text", strPage, "home", "PreOwnedText", "")%>
+```
+
+- `resolveAsp()` does not run them. It leaves a hidden slot,
+  `<span hidden data-ds-snippet-source="ckeditor" data-ds-snippet-page="index" ...>`,
+  that carries the call's arguments. Any snippet created in the CMS works this
+  way, with no list to keep in sync.
+- The `true`/`false` first argument (edit mode on the dealer site) is ignored:
+  the preview always requests the plain HTML.
+- `strPage` is the page variable of the dealer's homepage, which the preview does
+  not set, so it is read as `index`. Any other undefined variable makes the
+  call a placeholder, as before.
+- `buildPreviewDocument()` adds `snippetBridge()` (`src/lib/dealer-bridge.ts`),
+  which fetches `snippet-html.asp` with `source`, `page`, `section`, `type` and
+  `key` from the dealer site, makes root-relative links and images absolute, and
+  swaps the slot for the snippet's HTML. An empty snippet removes the slot; an
+  error is reported to the editor.
+- `snippet-html.asp` lives **in the dealer site's project**. It runs the same
+  calls and returns the HTML with `Access-Control-Allow-Origin: *`. Its URL defaults to the fedtraining1 site and
+  can be changed with the optional `PUBLIC_SNIPPET_URL` env var.
+- Like the slideshow, the snippet arrives after the component's own JS has run.
+
 ## LESS compilation
 
 A component's LESS is compiled **on the server**, against the platform's real
@@ -514,7 +543,7 @@ starting-point migration that drops and recreates everything.
 src/actions/index.ts              all mutations + the LESS compile (Astro Actions)
 src/lib/asp.ts                    resolves <% %> blocks
 src/lib/inventory.ts              real inventory: browser loader + RenderFeatured markup
-src/lib/dealer-bridge.ts          events + testimonials + slideshows: preview bridge for dealer data
+src/lib/dealer-bridge.ts          events + testimonials + slideshows + CMS snippets: preview bridge for dealer data
 src/lib/preview.ts                builds the iframe document
 src/lib/less-server.ts            SERVER ONLY: compiles LESS vs platform mixins
 src/lib/format.ts                 Prettier wrapper
