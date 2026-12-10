@@ -87,11 +87,13 @@ const getChildren = (parentId: string) => {
 			aria-controls="mobile-menu"
 			aria-expanded="false"
 			aria-label="Open navigation"
-			class="inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground xl:hidden"
+			class="group inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground xl:hidden"
 		>
-			<svg class="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-			</svg>
+			<span class="relative flex size-6 items-center justify-center" aria-hidden="true">
+				<span class="absolute h-0.5 w-5 rounded-full bg-current transition-transform duration-300 ease-in-out -translate-y-1.5 group-aria-expanded:translate-y-0 group-aria-expanded:rotate-45"></span>
+				<span class="absolute h-0.5 w-5 rounded-full bg-current transition-opacity duration-300 ease-in-out group-aria-expanded:opacity-0"></span>
+				<span class="absolute h-0.5 w-5 rounded-full bg-current transition-transform duration-300 ease-in-out translate-y-1.5 group-aria-expanded:translate-y-0 group-aria-expanded:-rotate-45"></span>
+			</span>
 		</button>
 	</div>
 
@@ -128,12 +130,15 @@ const getChildren = (parentId: string) => {
 		<button
 			type="button"
 			data-menu-close
+			data-state="closed"
 			aria-label="Close navigation"
-			class="inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+			class="group inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
 		>
-			<svg class="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M6 6l12 12M18 6L6 18" />
-			</svg>
+			<span class="relative flex size-6 items-center justify-center" aria-hidden="true">
+				<span class="absolute h-0.5 w-5 rounded-full bg-current transition-transform duration-300 ease-in-out -translate-y-1.5 group-data-[state=open]:translate-y-0 group-data-[state=open]:rotate-45"></span>
+				<span class="absolute h-0.5 w-5 rounded-full bg-current transition-opacity duration-300 ease-in-out group-data-[state=open]:opacity-0"></span>
+				<span class="absolute h-0.5 w-5 rounded-full bg-current transition-transform duration-300 ease-in-out translate-y-1.5 group-data-[state=open]:translate-y-0 group-data-[state=open]:-rotate-45"></span>
+			</span>
 		</button>
 	</div>
 
@@ -309,7 +314,6 @@ const getChildren = (parentId: string) => {
 			paused: true,
 			onReverseComplete: () => {
 				gsap.set(root, { autoAlpha: 0 });
-				gsap.set(openButton, { autoAlpha: 1 });
 				gsap.set([sweep, bg, ...texts], { willChange: 'auto' });
 			},
 			onComplete: () => gsap.set([sweep, bg, ...texts], { willChange: 'auto' }),
@@ -359,8 +363,8 @@ const getChildren = (parentId: string) => {
 			)
 			.fromTo(
 				closeButton,
-				{ autoAlpha: 0, scale: 0.7 },
-				{ autoAlpha: 1, scale: 1, duration: ICON_DURATION, ease: 'power2.out' },
+				{ autoAlpha: 0 },
+				{ autoAlpha: 1, duration: ICON_DURATION, ease: 'power2.out' },
 				`-=${ICON_DURATION * 0.5}`,
 			);
 
@@ -491,13 +495,13 @@ const getChildren = (parentId: string) => {
 			if (open) return;
 			open = true;
 			openButton!.setAttribute('aria-expanded', 'true');
+			closeButton!.setAttribute('data-state', 'open');
 			root!.removeAttribute('inert');
 			// The page behind must not scroll while the panel owns the viewport —
 			// otherwise a swipe on the overlay drags the document underneath it.
 			document.documentElement.style.overflow = 'hidden';
 
 			if (reduceMotion()) {
-				gsap.set(openButton!, { autoAlpha: 0 });
 				gsap.set(root!, { autoAlpha: 1 });
 				timeline.progress(1).pause();
 				closeButton!.focus();
@@ -507,7 +511,6 @@ const getChildren = (parentId: string) => {
 			// Layers promoted before the first frame, not during it: asking the
 			// compositor for them mid-tween costs a frame right where the motion
 			// starts, which is the one place a hitch is visible.
-			gsap.set(openButton!, { autoAlpha: 0 });
 			gsap.set(root!, { autoAlpha: 1 });
 			gsap.set([sweep!, bg!, ...texts], { willChange: 'transform' });
 			timeline.timeScale(1).play();
@@ -518,6 +521,7 @@ const getChildren = (parentId: string) => {
 			if (!open) return;
 			open = false;
 			openButton!.setAttribute('aria-expanded', 'false');
+			closeButton!.setAttribute('data-state', 'closed');
 			root!.setAttribute('inert', '');
 			document.documentElement.style.overflow = '';
 			openButton!.focus();
@@ -530,7 +534,6 @@ const getChildren = (parentId: string) => {
 			if (reduceMotion()) {
 				timeline.progress(0).pause();
 				gsap.set(root!, { autoAlpha: 0 });
-				gsap.set(openButton!, { autoAlpha: 1 });
 				return;
 			}
 
