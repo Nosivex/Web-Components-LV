@@ -26,13 +26,13 @@ const getChildren = (parentId: string) => {
 };
 ---
 
-<nav class="w-[calc(100%-1.5rem)] max-w-5xl left-0 right-0 top-3 md:top-6 mx-auto h-14 fixed z-40 bg-gray-400/10 rounded-md bg-clip-padding backdrop-filter backdrop-blur-sm py-1.5 px-3 flex items-center justify-between">
+<nav class="w-[calc(100%-1.5rem)] max-w-7xl left-0 right-0 top-3 md:top-6 mx-auto h-14 fixed z-40 bg-gray-400/10 rounded-md bg-clip-padding backdrop-filter backdrop-blur-sm py-1.5 px-3 flex items-center justify-between">
 	<a href="/" class="text-xl font-bold tracking-tight text-foreground transition-colors duration-200 hover:text-primary">
 		<DSLogo class="size-7 text-[#160032] dark:text-white" />
 	</a>
 
-	<div class="hidden h-full items-center md:flex">
-		<NavigationMenu aria-label="Main navigation">
+	<div class="hidden h-full items-center xl:flex">
+		<NavigationMenu size="sm" aria-label="Main navigation">
 			<NavigationMenuList>
 				{
 					topLevel.map((page) => {
@@ -87,7 +87,7 @@ const getChildren = (parentId: string) => {
 			aria-controls="mobile-menu"
 			aria-expanded="false"
 			aria-label="Open navigation"
-			class="inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground md:hidden"
+			class="inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground xl:hidden"
 		>
 			<svg class="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
 				<path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 17h16" />
@@ -105,7 +105,7 @@ const getChildren = (parentId: string) => {
 <div
 	id="mobile-menu"
 	data-menu-root
-	class="invisible fixed inset-0 z-50 md:hidden"
+	class="invisible fixed inset-0 z-50 xl:hidden"
 	inert
 >
 	<!--
@@ -124,7 +124,7 @@ const getChildren = (parentId: string) => {
 		later in the DOM, so without it that full-height box paints over this one
 		and swallows every click aimed at the close button.
 	-->
-	<div class="absolute top-3 md:top-6 right-0 left-0 z-10 mx-auto flex h-14 w-[calc(100%-1.5rem)] max-w-5xl items-center justify-end px-3">
+	<div class="absolute top-3 md:top-6 right-0 left-0 z-10 mx-auto flex h-14 w-[calc(100%-1.5rem)] max-w-7xl items-center justify-end px-3">
 		<button
 			type="button"
 			data-menu-close
@@ -543,7 +543,7 @@ const getChildren = (parentId: string) => {
 
 		// A viewport that grows past the mobile breakpoint leaves the panel open
 		// over a desktop nav that is already usable, with its own hamburger gone.
-		window.matchMedia('(min-width: 48rem)').addEventListener('change', (event) => {
+		window.matchMedia('(min-width: 80rem)').addEventListener('change', (event) => {
 			if (event.matches && open) closeMenu();
 		});
 	}
