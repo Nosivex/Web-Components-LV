@@ -41,7 +41,7 @@ const getChildren = (parentId: string) => {
 						if (children.length > 0) {
 							return (
 								<NavigationMenuItem value={page.slug}>
-									<NavigationMenuTrigger>{page.title}</NavigationMenuTrigger>
+									<NavigationMenuTrigger class="hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground data-[state=open]:bg-primary data-[state=open]:text-primary-foreground data-[state=open]:hover:bg-primary data-[state=open]:focus:bg-primary">{page.title}</NavigationMenuTrigger>
 									<NavigationMenuContent>
 										<ul class="w-56">
 											<li>
@@ -67,7 +67,12 @@ const getChildren = (parentId: string) => {
 
 						return (
 							<NavigationMenuItem value={page.slug}>
-								<NavigationMenuLink href={`/${page.slug}`} class={navigationMenuTriggerStyle()}>
+								<NavigationMenuLink
+									href={`/${page.slug}`}
+									class={navigationMenuTriggerStyle({
+										class: 'hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground',
+									})}
+								>
 									{page.title}
 								</NavigationMenuLink>
 							</NavigationMenuItem>
