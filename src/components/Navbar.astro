@@ -31,7 +31,7 @@ const getChildren = (parentId: string) => {
 		<DSLogo class="size-7 text-[#160032] dark:text-white" />
 	</a>
 
-	<div class="hidden h-full items-center lg:flex">
+	<div class="hidden h-full items-center xl:flex">
 		<NavigationMenu size="sm" aria-label="Main navigation">
 			<NavigationMenuList>
 				{
@@ -87,10 +87,10 @@ const getChildren = (parentId: string) => {
 			aria-controls="mobile-menu"
 			aria-expanded="false"
 			aria-label="Open navigation"
-			class="inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground lg:hidden"
+			class="inline-flex items-center justify-center rounded-md p-2 text-foreground transition-colors hover:bg-accent hover:text-accent-foreground xl:hidden"
 		>
 			<svg class="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-				<path stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 17h16" />
+				<path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
 			</svg>
 		</button>
 	</div>
@@ -105,7 +105,7 @@ const getChildren = (parentId: string) => {
 <div
 	id="mobile-menu"
 	data-menu-root
-	class="invisible fixed inset-0 z-50 lg:hidden"
+	class="invisible fixed inset-0 z-50 xl:hidden"
 	inert
 >
 	<!--
@@ -309,6 +309,7 @@ const getChildren = (parentId: string) => {
 			paused: true,
 			onReverseComplete: () => {
 				gsap.set(root, { autoAlpha: 0 });
+				gsap.set(openButton, { autoAlpha: 1 });
 				gsap.set([sweep, bg, ...texts], { willChange: 'auto' });
 			},
 			onComplete: () => gsap.set([sweep, bg, ...texts], { willChange: 'auto' }),
@@ -496,6 +497,7 @@ const getChildren = (parentId: string) => {
 			document.documentElement.style.overflow = 'hidden';
 
 			if (reduceMotion()) {
+				gsap.set(openButton!, { autoAlpha: 0 });
 				gsap.set(root!, { autoAlpha: 1 });
 				timeline.progress(1).pause();
 				closeButton!.focus();
@@ -505,6 +507,7 @@ const getChildren = (parentId: string) => {
 			// Layers promoted before the first frame, not during it: asking the
 			// compositor for them mid-tween costs a frame right where the motion
 			// starts, which is the one place a hitch is visible.
+			gsap.set(openButton!, { autoAlpha: 0 });
 			gsap.set(root!, { autoAlpha: 1 });
 			gsap.set([sweep!, bg!, ...texts], { willChange: 'transform' });
 			timeline.timeScale(1).play();
@@ -527,6 +530,7 @@ const getChildren = (parentId: string) => {
 			if (reduceMotion()) {
 				timeline.progress(0).pause();
 				gsap.set(root!, { autoAlpha: 0 });
+				gsap.set(openButton!, { autoAlpha: 1 });
 				return;
 			}
 
@@ -543,7 +547,7 @@ const getChildren = (parentId: string) => {
 
 		// A viewport that grows past the mobile breakpoint leaves the panel open
 		// over a desktop nav that is already usable, with its own hamburger gone.
-		window.matchMedia('(min-width: 64rem)').addEventListener('change', (event) => {
+		window.matchMedia('(min-width: 80rem)').addEventListener('change', (event) => {
 			if (event.matches && open) closeMenu();
 		});
 	}
